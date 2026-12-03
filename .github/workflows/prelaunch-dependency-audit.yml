@@ -1,0 +1,40 @@
+name: Prelaunch dependency audit
+on:
+  pull_request:
+    paths:
+      - package.json
+      - package-lock.json
+      - .github/workflows/prelaunch-dependency-audit.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: prelaunch-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Resolve dependency tree without lifecycle scripts
+        run: |
+          if [ ! -f package-lock.json ]; then
+            echo "::warning::No committed lockfile. This audit covers newly resolved dependencies, not necessarily the deployed tree."
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          fi
+      - name: Report resolved direct versions
+        run: |
+          node -e 'const l=require("./package-lock.json"); for(const n of Object.keys(l.packages[""].dependencies||{})) console.log(n,l.packages["node_modules/"+n]?.version)'
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Audit complete dependency tree
+        if: always()
+        run: |
+          test -f package-lock.json
+          npm audit --audit-level=high
