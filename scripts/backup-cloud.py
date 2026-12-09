@@ -50,7 +50,7 @@ def upload(path, token, folder=FOLDER, send=request):
     if not 0 < size <= 50_000_000:
         raise ValueError("Encrypted archive exceeds initial 50 MB safety limit")
     with path.open("rb") as stream:
-        if stream.read(22) != b"age-encryption.org/v1\n":
+        if stream.read(len(b"age-encryption.org/v1\n")) != b"age-encryption.org/v1\n":
             raise ValueError("Not an age archive")
     sha = digest(path)
     auth = {"Authorization": "Bearer " + token}
@@ -101,7 +101,7 @@ def backup(env):
         raise ValueError("Expected public age recipient")
     # Detect the installed CLI flag; v3 uses --remote, v2 uses --db-url.
     help_text=subprocess.check_output(["supabase","db","dump","--help"],text=True,stderr=subprocess.DEVNULL)
-    flag="--remote" if "--remote" in help_text else "--db-url" if "--db-url" in help_text else None
+    flag="--db-url" if "--db-url" in help_text else None
     if not flag: raise RuntimeError("Unsupported Supabase CLI")
     os.umask(0o077)
     stamp=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
