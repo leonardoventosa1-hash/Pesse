@@ -1,0 +1,28 @@
+name: Prepare cloud backup automation
+on:
+  pull_request:
+    paths:
+      - 'scripts/backup-retention.py'
+      - 'scripts/test-backup-retention.py'
+      - '.github/workflows/prepare-cloud-backup.yml'
+      - 'docs/AUTOMATIZACION-RESPALDOS.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pesse-backup-preparation
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test retention safety without secrets or deletion
+        run: python3 scripts/test-backup-retention.py
+      - name: Confirm backup verifier syntax
+        run: node --check scripts/verify-backup.mjs
+# Production job and schedule intentionally absent until credentials,
+# Drive transport and an isolated restore have been verified.
