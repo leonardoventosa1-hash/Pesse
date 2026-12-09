@@ -1,0 +1,52 @@
+name: Pesse backup manual gate
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type BACKUP to request the first real backup"
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: pesse-production-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    # Deliberate hard stop; remove false only after review of credentials,
+    # pinned dependencies, export budget and recovery prerequisites.
+    if: ${{ false && github.ref == 'refs/heads/main' && inputs.confirm == 'BACKUP' && vars.PESSE_BACKUP_ENABLE == 'true' }}
+    environment: pesse-backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install runner tools without production credentials
+        run: bash scripts/install-backup-tools.sh
+      - name: Prerequisite check
+        run: |
+          command -v age
+          command -v supabase
+          command -v docker
+          test -f package-lock.json
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Execute verified encrypted backup
+        env:
+          PESSE_BACKUP_ENABLE: ${{ vars.PESSE_BACKUP_ENABLE }}
+          PESSE_DB_URL: ${{ secrets.PESSE_DB_URL }}
+          PESSE_SUPABASE_URL: ${{ vars.PESSE_SUPABASE_URL }}
+          PESSE_SERVICE_ROLE_KEY: ${{ secrets.PESSE_SERVICE_ROLE_KEY }}
+          PESSE_AGE_RECIPIENT: ${{ vars.PESSE_AGE_RECIPIENT }}
+          PESSE_DRIVE_CLIENT_ID: ${{ secrets.PESSE_DRIVE_CLIENT_ID }}
+          PESSE_DRIVE_CLIENT_SECRET: ${{ secrets.PESSE_DRIVE_CLIENT_SECRET }}
+          PESSE_DRIVE_REFRESH_TOKEN: ${{ secrets.PESSE_DRIVE_REFRESH_TOKEN }}
+        run: python3 scripts/backup-cloud.py
+      - name: Record failure for GitHub notifications
+        if: ${{ failure() }}
+        run: |
+          echo "::error::Pesse backup failed. Previous copies retained."
+          echo "Backup failed; review run status. No cleanup authorized." >> "$GITHUB_STEP_SUMMARY"
+# No schedule. No production data artifacts. GitHub notification preferences
+# and actual receipt of a test alert must be verified separately.

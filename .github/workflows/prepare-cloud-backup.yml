@@ -1,0 +1,39 @@
+name: Prepare cloud backup automation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/backup-manual-gate.yml'
+      - 'scripts/install-backup-tools.sh'
+      - 'scripts/test-backup-roundtrip.py'
+      - 'scripts/backup-cloud.py'
+      - 'scripts/test-backup-cloud.py'
+      - 'scripts/backup-retention.py'
+      - 'scripts/test-backup-retention.py'
+      - '.github/workflows/prepare-cloud-backup.yml'
+      - 'docs/AUTOMATIZACION-RESPALDOS.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pesse-backup-preparation
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install verified CLI and runner tools without secrets
+        run: bash scripts/install-backup-tools.sh
+      - name: Test retention safety without secrets or deletion
+        run: python3 scripts/test-backup-retention.py
+      - name: Test encrypted Drive transport with simulated API
+        run: python3 scripts/test-backup-cloud.py
+      - name: Confirm backup verifier syntax
+        run: node --check scripts/verify-backup.mjs
+      - name: Run synthetic encrypted recovery end to end
+        run: python3 scripts/test-backup-roundtrip.py
+# Production job and schedule intentionally absent until credentials,
+# Drive transport and an isolated restore have been verified.
