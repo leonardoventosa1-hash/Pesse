@@ -47,6 +47,8 @@ def upload(path, token, folder=FOLDER, send=request):
     if not re.fullmatch(r"pesse-\d{8}-\d{6}\.tar\.gz\.age", path.name):
         raise ValueError("Invalid backup name")
     size = path.stat().st_size
+    if not 0 < size <= 50_000_000:
+        raise ValueError("Encrypted archive exceeds initial 50 MB safety limit")
     with path.open("rb") as stream:
         if stream.read(22) != b"age-encryption.org/v1\n":
             raise ValueError("Not an age archive")
@@ -115,7 +117,13 @@ def backup(env):
         archive=base/"plain.tar.gz"; encrypted=base/("pesse-"+stamp+".tar.gz.age")
         run(["tar","-czf",str(archive),"-C",str(work),"."])
         run(["age","-r",env["PESSE_AGE_RECIPIENT"],"-o",str(encrypted),str(archive)])
-        upload(encrypted,refresh_token(env))
+        file_id, sha = upload(encrypted,refresh_token(env))
+        record = {"status":"verified-upload","created_utc":stamp,"bytes":encrypted.stat().st_size,"sha256":sha}
+        # Runner summary contains no account identifiers, paths or credentials.
+        if env.get("GITHUB_STEP_SUMMARY"):
+            with open(env["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
+                f.write("### Backup verified\n\\n"+json.dumps(record)+"\\n")
+        print(json.dumps(record))
     print("Encrypted backup uploaded and verified.")
 
 if __name__=="__main__":

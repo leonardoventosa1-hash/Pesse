@@ -24,3 +24,15 @@ Planificador de solo lectura (scripts/backup-retention.py). Conserva siete días
 6. Mantener segunda copia independiente y revisar cuota de Supabase (la descarga consume tráfico).
 
 Este PR contiene únicamente planificador de retención en modo simulación, pruebas y documentación. No contiene un cron activo ni credenciales, ni realiza exportaciones de producción, escrituras en Drive o eliminación.
+
+## Preparación adicional
+El ejecutor manual tiene bloqueo literal false, sin cron. Requiere main, entorno protegido, confirmación BACKUP y autorización explícita. Antes de retirar el bloqueo: instalar herramientas de versiones verificadas, generar y revisar lockfile, verificar cuotas y permisos, separar las credenciales de los jobs de instalación, realizar pruebas con datos ficticios. No compartir secretos con PR ni con scripts no revisados.
+El tamaño máximo inicial del archivo cifrado es 50 MB y el job dura como máximo 15 minutos. El límite del archivo NO limita el tráfico de exportación: antes de activarlo comprobar presupuesto real de Supabase, estimar tamaños de Storage y PostgreSQL, verificar límites de facturación del proveedor y configurar un límite de descarga durante la exportación. Sin reintentos automáticos ni ejecuciones concurrentes. El runner actual no instala age/Supabase CLI: el paso de requisitos falla si faltan, hasta preparar una instalación fijada y verificada.
+El registro de ejecución incluye fecha UTC, tamaño, huella y estado de subida verificada; no es una prueba de restauración. GitHub puede avisar fallos según las preferencias de notificación del responsable; validar entrega antes de activar. No enviar información sensible a correo.
+## Recuperación
+1. Recuperar ZIP o bundle de código desde Drive; verificar SHA-256 del archivo contra el registro confiable y clonar bundle en directorio nuevo.
+2. Descargar respaldo cifrado y verificar SHA-256; descifrar con age en dispositivo confiable, nunca en un runner público. Extraer en directorio aislado y ejecutar node scripts/verify-backup.mjs.
+3. Crear entorno PostgreSQL/Supabase aislado y sin conexión a producción, previa revisión de costos. Aplicar roles, esquema y datos conforme a la guía oficial de Supabase; comprobar versiones, extensiones, permisos y tablas auth/storage. No asumir que una copia lógica es una instantánea consistente.
+4. Restaurar bytes de Storage en buckets aislados; verificar recuento, hashes y permisos. Revisar referencias a URLs del proyecto antiguo, corregir exclusivamente en entorno de ensayo.
+5. Configurar una copia de la web con variables del proyecto de ensayo y comprobar portada, notas, fotos, roles, borradores y login. Rotar credenciales cuando corresponda; registrar resultados antes de autorizar cualquier migración.
+6. No cambiar alias/DNS ni restaurar sobre producción sin autorización separada. Limpiar copias descifradas y conservar registros de prueba sin datos privados.

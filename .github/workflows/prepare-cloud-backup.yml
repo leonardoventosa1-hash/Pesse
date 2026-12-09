@@ -2,6 +2,7 @@ name: Prepare cloud backup automation
 on:
   pull_request:
     paths:
+      - '.github/workflows/backup-manual-gate.yml'
       - 'scripts/backup-cloud.py'
       - 'scripts/test-backup-cloud.py'
       - 'scripts/backup-retention.py'
