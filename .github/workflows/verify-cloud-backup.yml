@@ -1,0 +1,61 @@
+name: Verify backup encryption in cloud
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/verify-cloud-backup.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-cloud-backup-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: de734b6de51a0bf14fb0895a8e6b87dd9fbabfbb
+          persist-credentials: false
+      - name: Install age
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y age
+      - name: Test authenticated encryption on synthetic data
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          age-keygen -o "$work/test-key" 2>/dev/null
+          age-keygen -o "$work/wrong-key" 2>/dev/null
+          recipient=$(age-keygen -y "$work/test-key")
+          mkdir -p "$work/fixture" "$work/recovered"
+          printf 'synthetic backup test\n' > "$work/fixture/example.txt"
+          tar -czf "$work/plain.tar.gz" -C "$work/fixture" .
+          age -r "$recipient" -o "$work/encrypted.age" "$work/plain.tar.gz"
+          age -d -i "$work/test-key" -o "$work/recovered.tar.gz" "$work/encrypted.age"
+          cmp "$work/plain.tar.gz" "$work/recovered.tar.gz"
+          tar -xzf "$work/recovered.tar.gz" -C "$work/recovered"
+          cmp "$work/fixture/example.txt" "$work/recovered/example.txt"
+          if age -d -i "$work/wrong-key" -o "$work/wrong.tar.gz" "$work/encrypted.age" 2>/dev/null; then exit 1; fi
+          cp "$work/encrypted.age" "$work/damaged.age"
+          python3 -c 'import sys; p=sys.argv[1]; b=bytearray(open(p,"rb").read()); b[-1]^=1; open(p,"wb").write(b)' "$work/damaged.age"
+          if age -d -i "$work/test-key" -o "$work/damaged.tar.gz" "$work/damaged.age" 2>/dev/null; then exit 1; fi
+          echo "Encryption, recovery, wrong-key rejection and tamper detection passed. Test keys discarded."
+      - name: Archive already-public production source only
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/source-copy"
+          git archive --format=zip --output="$RUNNER_TEMP/source-copy/pesse-de734b6.zip" HEAD
+          cd "$RUNNER_TEMP/source-copy"
+          unzip -tq pesse-de734b6.zip
+          sha256sum pesse-de734b6.zip > pesse-de734b6.zip.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pesse-public-source-de734b6
+          path: ${{ runner.temp }}/source-copy/
+          retention-days: 3
+          if-no-files-found: error
