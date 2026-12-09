@@ -2,6 +2,8 @@ name: Prepare cloud backup automation
 on:
   pull_request:
     paths:
+      - 'scripts/backup-cloud.py'
+      - 'scripts/test-backup-cloud.py'
       - 'scripts/backup-retention.py'
       - 'scripts/test-backup-retention.py'
       - '.github/workflows/prepare-cloud-backup.yml'
@@ -22,6 +24,8 @@ jobs:
           persist-credentials: false
       - name: Test retention safety without secrets or deletion
         run: python3 scripts/test-backup-retention.py
+      - name: Test encrypted Drive transport with simulated API
+        run: python3 scripts/test-backup-cloud.py
       - name: Confirm backup verifier syntax
         run: node --check scripts/verify-backup.mjs
 # Production job and schedule intentionally absent until credentials,
