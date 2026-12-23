@@ -30,8 +30,9 @@ jobs:
           command -v age
           command -v supabase
           command -v docker
-          test -f package-lock.json
-          npm ci --ignore-scripts --no-audit --no-fund
+          command -v psql
+          command -v node
+          python3 -c "import hashlib; assert hasattr(hashlib, 'file_digest')"
       - name: Execute verified encrypted backup
         env:
           PESSE_BACKUP_ENABLE: ${{ vars.PESSE_BACKUP_ENABLE }}

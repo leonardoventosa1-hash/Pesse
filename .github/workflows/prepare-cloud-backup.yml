@@ -5,7 +5,11 @@ on:
       - '.github/workflows/backup-manual-gate.yml'
       - 'scripts/install-backup-tools.sh'
       - 'scripts/test-backup-roundtrip.py'
+      - 'scripts/test-backup-postgres.sh'
       - 'scripts/backup-cloud.py'
+      - 'scripts/backup_storage_cloud.py'
+      - 'scripts/test-storage-cloud.py'
+      - 'scripts/verify-backup.mjs'
       - 'scripts/test-backup-cloud.py'
       - 'scripts/backup-retention.py'
       - 'scripts/test-backup-retention.py'
@@ -31,9 +35,11 @@ jobs:
         run: python3 scripts/test-backup-retention.py
       - name: Test encrypted Drive transport with simulated API
         run: python3 scripts/test-backup-cloud.py
+      - name: Test inventory, download limits and safe paths
+        run: python3 scripts/test-storage-cloud.py
       - name: Confirm backup verifier syntax
         run: node --check scripts/verify-backup.mjs
       - name: Run synthetic encrypted recovery end to end
-        run: python3 scripts/test-backup-roundtrip.py
+        run: bash scripts/test-backup-postgres.sh
 # Production job and schedule intentionally absent until credentials,
 # Drive transport and an isolated restore have been verified.

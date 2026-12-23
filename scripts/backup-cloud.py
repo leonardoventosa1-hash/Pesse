@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Opt-in cloud export. No deletion, no public artifacts; errors fail closed."""
 import datetime as dt
+import backup_storage_cloud as storage
 import hashlib
 import json
 import os
@@ -88,30 +89,34 @@ def refresh_token(env):
 
 def run(args, env=None):
     # Never print child commands, arguments, output or exception payloads.
-    subprocess.run(args,cwd=ROOT,env=env,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=900)
+    subprocess.run(args,cwd=ROOT,env=storage.child_env() if env is None else env,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=900)
 
 def backup(env):
     required=("PESSE_DB_URL","PESSE_SUPABASE_URL","PESSE_SERVICE_ROLE_KEY","PESSE_AGE_RECIPIENT",
               "PESSE_DRIVE_CLIENT_ID","PESSE_DRIVE_CLIENT_SECRET","PESSE_DRIVE_REFRESH_TOKEN")
     if env.get("PESSE_BACKUP_ENABLE")!="true" or any(not env.get(k) for k in required):
         raise ValueError("Backup disabled or configuration incomplete")
-    if env["PESSE_SUPABASE_URL"]!="https://sabfvfeletrinwloyryw.supabase.co":
+    if env["PESSE_SUPABASE_URL"] != storage.ENDPOINT:
         raise ValueError("Unexpected Supabase project")
     if not re.fullmatch(r"age1[0-9a-z]+",env["PESSE_AGE_RECIPIENT"]):
         raise ValueError("Expected public age recipient")
-    # Detect the installed CLI flag; v3 uses --remote, v2 uses --db-url.
-    help_text=subprocess.check_output(["supabase","db","dump","--help"],text=True,stderr=subprocess.DEVNULL)
+    # Require the installed CLI to support the pinned dump interface.
+    help_text=subprocess.check_output(["supabase","db","dump","--help"],text=True,stderr=subprocess.DEVNULL,env=storage.child_env(),timeout=30)
     flag="--db-url" if "--db-url" in help_text else None
     if not flag: raise RuntimeError("Unsupported Supabase CLI")
     os.umask(0o077)
     stamp=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
     with tempfile.TemporaryDirectory(prefix="pesse-backup-") as tmp:
         base=Path(tmp); work=base/"data"; work.mkdir()
+        # Test the public recipient before reading from the database.
+        run(["age","-r",env["PESSE_AGE_RECIPIENT"],"-o",str(base/"probe.age"),os.devnull])
+        plan = storage.inventory(env["PESSE_DB_URL"])
         dbargs=["supabase","db","dump",flag,env["PESSE_DB_URL"]]
         for name,opts in [("roles.sql",["--role-only"]),("schema.sql",[]),
                           ("data.sql",["--use-copy","--data-only","-x","storage.buckets_vectors","-x","storage.vector_indexes"])]:
             run(dbargs+["-f",str(work/name)]+opts)
-        run(["node","scripts/backup-storage.mjs",str(work/"storage"),str(work/"storage-manifest.json")],env)
+        storage.copy_storage(work, plan, env["PESSE_SERVICE_ROLE_KEY"])
+        storage.check_snapshot(plan, storage.inventory(env["PESSE_DB_URL"]))
         run(["node","scripts/verify-backup.mjs",str(work)])
         (work/"backup-info.json").write_text(json.dumps({"created_utc":stamp,"scope":"logical dump and storage; not atomic"}))
         archive=base/"plain.tar.gz"; encrypted=base/("pesse-"+stamp+".tar.gz.age")

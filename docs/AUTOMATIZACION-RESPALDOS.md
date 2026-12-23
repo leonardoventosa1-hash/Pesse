@@ -6,7 +6,7 @@
 - Solo rama principal revisada, ejecución manual de ensayo antes de añadir cron.
 - Credenciales en entorno protegido del repositorio o ejecutor privado; nunca en código, PR, logs o artefactos.
 - Clave age privada permanece fuera del ejecutor y de Drive; únicamente se configura el destinatario público age.
-- Exportar roles, esquema y datos con Supabase CLI y descargar Storage utilizando las herramientas existentes. Comprobar consistencia entre inventario y datos; si hay cambios concurrentes, repetir de forma controlada o advertir que no es una instantánea atómica.
+- Exportar roles, esquema y datos con Supabase CLI y descargar Storage por HTTPS desde el proyecto validado. Comprobar consistencia entre inventario y datos; si hay cambios concurrentes, repetir de forma controlada o advertir que no es una instantánea atómica.
 - Verificar inventario, SQL y hashes; cifrar antes de transferir. No publicar artefactos de producción en GitHub.
 - Subir directamente el archivo cifrado a una carpeta privada de Drive mediante autorización OAuth dedicada, limitada a los archivos de respaldo cuando sea posible. Confirmar tamaño, SHA-256 y destino. Si la API no devuelve hash, descargar y comprobarlo.
 - Fallos: marcar ejecución fallida sin imprimir secretos, conservar copias anteriores, activar aviso al responsable tras validar notificaciones.
@@ -18,16 +18,22 @@ Planificador de solo lectura (scripts/backup-retention.py). Conserva siete días
 ## Activación pendiente
 1. Generar par age en dispositivo confiable y proteger dos copias de la clave privada.
 2. Configurar acceso de exportación de Supabase y autorización OAuth de Drive; comprobar costos y cuotas.
-3. Implementar adaptador de transferencia directa y ejecución de exportación en runner, fijar versiones de dependencias.
+3. Validar el acceso de lectura del inventario, la descarga autenticada y la subida a la carpeta de destino con una prueba autorizada. Revisar versiones y cuotas.
 4. Probar con datos ficticios, después copia real cifrada y recuperación aislada.
 5. Habilitar horario diario y alertas; habilitar retención por separado tras revisión.
 6. Mantener segunda copia independiente y revisar cuota de Supabase (la descarga consume tráfico).
 
-Este PR contiene únicamente planificador de retención en modo simulación, pruebas y documentación. No contiene un cron activo ni credenciales, ni realiza exportaciones de producción, escrituras en Drive o eliminación.
+## Controles del primer ensayo real
 
-## Preparación adicional
-El ejecutor manual tiene bloqueo literal false, sin cron. Requiere main, entorno protegido, confirmación BACKUP y autorización explícita. Antes de retirar el bloqueo: instalar herramientas de versiones verificadas, generar y revisar lockfile, verificar cuotas y permisos, separar las credenciales de los jobs de instalación, realizar pruebas con datos ficticios. No compartir secretos con PR ni con scripts no revisados.
-El tamaño máximo inicial del archivo cifrado es 50 MB y el job dura como máximo 15 minutos. El límite del archivo NO limita el tráfico de exportación: antes de activarlo comprobar presupuesto real de Supabase, estimar tamaños de Storage y PostgreSQL, verificar límites de facturación del proveedor y configurar un límite de descarga durante la exportación. Sin reintentos automáticos ni ejecuciones concurrentes. El runner actual no instala age/Supabase CLI: el paso de requisitos falla si faltan, hasta preparar una instalación fijada y verificada.
+El flujo manual sigue deshabilitado y no tiene horario. Requiere la rama principal, el entorno protegido pesse-backup, la confirmación BACKUP y PESSE_BACKUP_ENABLE. No habilitarlo hasta verificar el acceso, la clave pública y las cuotas. No se eliminan copias.
+
+- Configurar las variables PESSE_SUPABASE_URL y PESSE_AGE_RECIPIENT. La clave privada de age permanece fuera de GitHub y de Drive. Guardarla en dos ubicaciones seguras y comprobar que se puede recuperar.
+- Cargar exclusivamente como secretos del entorno PESSE_DB_URL (URI PostgreSQL directa o Session pooler, puerto 5432, contraseña codificada para URL), PESSE_SERVICE_ROLE_KEY (JWT service_role), PESSE_DRIVE_CLIENT_ID, PESSE_DRIVE_CLIENT_SECRET y PESSE_DRIVE_REFRESH_TOKEN. No pegarlos en el chat, en una incidencia ni en el código. Comprobar que OAuth puede escribir en la carpeta privada elegida.
+- La descarga usa Python estándar y psql en modo lectura. El verificador utiliza Node sin paquetes externos. No se instala la aplicación. El script local de Windows mantiene su procedimiento separado.
+- La consulta de inventario lee los dos catálogos de Storage antes de exportar y al terminar la descarga. Se rechazan cambios, nombres duplicados o inseguros, objetos sin versión o tamaño, inventarios vacíos, más de 5000 archivos o más de 50 MB de contenido. El límite es por ejecución. El archivo cifrado también tiene un máximo de 50 MB. Estos controles no limitan el tráfico SQL ni los costos totales.
+- Duración máxima de 15 minutos. Sin reintentos automáticos. Las exportaciones SQL independientes no constituyen una instantánea atómica. Elegir un horario sin edición.
+- Comprobar la recepción de alertas y realizar la primera restauración independiente antes de programar el horario.
+
 El registro de ejecución incluye fecha UTC, tamaño, huella y estado de subida verificada; no es una prueba de restauración. GitHub puede avisar fallos según las preferencias de notificación del responsable; validar entrega antes de activar. No enviar información sensible a correo.
 ## Recuperación
 1. Recuperar ZIP o bundle de código desde Drive; verificar SHA-256 del archivo contra el registro confiable y clonar bundle en directorio nuevo.
@@ -38,4 +44,6 @@ El registro de ejecución incluye fecha UTC, tamaño, huella y estado de subida 
 6. No cambiar alias/DNS ni restaurar sobre producción sin autorización separada. Limpiar copias descifradas y conservar registros de prueba sin datos privados.
 
 ## Ensayo integrado del ejecutor
-Instalador en scripts/install-backup-tools.sh: Supabase CLI v2.48.3 con hash publicado y comprobado, age y cliente PostgreSQL desde paquetes firmados de Ubuntu, herramientas del runner comprobadas. La versión CLI es una versión candidata de ensayo, no una aprobación de seguridad ni compatibilidad productiva. El ensayo usa SQLite real, archivos ficticios, age real y transporte Drive simulado; no equivale a restaurar PostgreSQL/Supabase ni a probar OAuth real. No se publican artefactos ni claves. La instalación de dependencias npm con lockfile, versiones de herramientas del sistema fijadas, revisión de compatibilidad CLI y presupuesto de tráfico siguen siendo requisitos antes de desbloquear producción.
+El instalador comprueba la huella de Supabase CLI v2.48.3 e instala age y PostgreSQL desde paquetes firmados de Ubuntu. Revisar versiones y compatibilidad antes de producción.
+
+El ensayo scripts/test-backup-postgres.sh inicia PostgreSQL temporal por socket local, sin conexión a Supabase. Genera esquema y datos con pg_dump y usa una definición de rol ficticia. Cifra con una clave age efímera, simula Drive y restaura en otra base del mismo clúster. Compara notas, autor, permisos, política RLS e imagen. No prueba el OAuth, la exportación de roles de Supabase ni la recuperación de datos reales. No publica artefactos.
