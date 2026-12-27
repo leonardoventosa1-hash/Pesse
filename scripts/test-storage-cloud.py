@@ -22,9 +22,10 @@ class CloudStorage(unittest.TestCase):
     def test_download_and_verify(self):
         def fetch(request):
             self.assertEqual(request.full_url, storage.ENDPOINT + '/storage/v1/object/authenticated/images/fotos/a%20b%23%C3%B1.jpg')
-            self.assertEqual(request.get_header('Authorization'), 'Bearer synthetic')
+            self.assertEqual(request.get_header('Apikey'), 'sb_secret_synthetic')
+            self.assertIsNone(request.get_header('Authorization'))
             return Response(b'abc')
-        storage.copy_storage(self.root, self.plan, 'synthetic', fetch)
+        storage.copy_storage(self.root, self.plan, 'sb_secret_synthetic', fetch)
         item = json.loads((self.root/'storage-manifest.json').read_text())['files'][0]
         self.assertEqual(item['sha256'],hashlib.sha256(b'abc').hexdigest())
         for name in ('roles.sql', 'data.sql', 'schema.sql'):
@@ -37,16 +38,16 @@ class CloudStorage(unittest.TestCase):
     def test_over_budget_before_network(self):
         self.item['bytes'] = storage.MAX_BYTES + 1
         with self.assertRaises(ValueError):
-            storage.copy_storage(self.root, self.plan, 'synthetic', lambda _: self.fail('requested'))
+            storage.copy_storage(self.root, self.plan, 'sb_secret_synthetic', lambda _: self.fail('requested'))
 
     def test_short_stream(self):
         with self.assertRaises(ValueError):
-            storage.copy_storage(self.root, self.plan, 'synthetic', lambda _: Response(b'ab'))
+            storage.copy_storage(self.root, self.plan, 'sb_secret_synthetic', lambda _: Response(b'ab'))
         self.assertFalse((self.root/'storage-manifest.json').exists())
 
     def test_long_stream(self):
         with self.assertRaises(ValueError):
-            storage.copy_storage(self.root, self.plan, 'synthetic', lambda _: Response(b'abcd'))
+            storage.copy_storage(self.root, self.plan, 'sb_secret_synthetic', lambda _: Response(b'abcd'))
 
     def test_inventory_changed(self):
         with self.assertRaises(RuntimeError):

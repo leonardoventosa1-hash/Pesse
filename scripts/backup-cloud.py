@@ -92,10 +92,12 @@ def run(args, env=None):
     subprocess.run(args,cwd=ROOT,env=storage.child_env() if env is None else env,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=900)
 
 def backup(env):
-    required=("PESSE_DB_URL","PESSE_SUPABASE_URL","PESSE_SERVICE_ROLE_KEY","PESSE_AGE_RECIPIENT",
+    required=("PESSE_DB_URL","PESSE_SUPABASE_URL","PESSE_SUPABASE_SECRET_KEY","PESSE_AGE_RECIPIENT",
               "PESSE_DRIVE_CLIENT_ID","PESSE_DRIVE_CLIENT_SECRET","PESSE_DRIVE_REFRESH_TOKEN")
     if env.get("PESSE_BACKUP_ENABLE")!="true" or any(not env.get(k) for k in required):
         raise ValueError("Backup disabled or configuration incomplete")
+    if not re.fullmatch(r"sb_secret_[A-Za-z0-9_-]+",env["PESSE_SUPABASE_SECRET_KEY"]):
+        raise ValueError("Expected dedicated modern Supabase secret key")
     if env["PESSE_SUPABASE_URL"] != storage.ENDPOINT:
         raise ValueError("Unexpected Supabase project")
     if not re.fullmatch(r"age1[0-9a-z]+",env["PESSE_AGE_RECIPIENT"]):
@@ -115,7 +117,7 @@ def backup(env):
         for name,opts in [("roles.sql",["--role-only"]),("schema.sql",[]),
                           ("data.sql",["--use-copy","--data-only","-x","storage.buckets_vectors","-x","storage.vector_indexes"])]:
             run(dbargs+["-f",str(work/name)]+opts)
-        storage.copy_storage(work, plan, env["PESSE_SERVICE_ROLE_KEY"])
+        storage.copy_storage(work, plan, env["PESSE_SUPABASE_SECRET_KEY"])
         storage.check_snapshot(plan, storage.inventory(env["PESSE_DB_URL"]))
         run(["node","scripts/verify-backup.mjs",str(work)])
         (work/"backup-info.json").write_text(json.dumps({"created_utc":stamp,"scope":"logical dump and storage; not atomic"}))

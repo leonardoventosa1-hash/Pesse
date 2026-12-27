@@ -95,8 +95,7 @@ def copy_storage(work, plan, key, fetch=download):
         parts = [item['bucket'], *item['path'].split('/')]
         obj = '/'.join(url.quote(part, safe='') for part in parts)
         req = http.Request(ENDPOINT + '/storage/v1/object/authenticated/' + obj,
-                           headers={'apikey': key, 'Authorization': 'Bearer ' + key,
-                                    'Accept-Encoding': 'identity'})
+                           headers={'apikey': key, 'Accept-Encoding': 'identity'})
         dest = Path(work, 'storage', *parts)
         dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         sha = hashlib.sha256()
