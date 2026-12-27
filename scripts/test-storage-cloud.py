@@ -63,6 +63,24 @@ class CloudStorage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 storage.validate(dict(self.plan, files=[dict(self.item,path=path)]))
 
+    def test_connection_diagnostics_do_not_expose_secret(self):
+        host=f'db.{storage.PROJECT}.supabase.co'
+        pool=f'aws-0-us-west-2.pooler.supabase.com'
+        base=f'postgresql://postgres:synthetic@{host}:5432/postgres'
+        cases=[(base.replace('postgresql:', 'https:'),'DB_URI_SCHEME'),
+               (base.replace(host,'example.org'),'DB_URI_HOST'),
+               (f'postgresql://wrong:synthetic@{pool}:5432/postgres','DB_URI_POOLER_USER'),
+               (base.replace(':5432', ':6543'),'DB_URI_PORT'),
+               (base.replace(':5432', ':bad'),'DB_URI_PARSE'),
+               (base.replace('/postgres', '/wrong'),'DB_URI_DATABASE'),
+               (base.replace(':synthetic',''),'DB_URI_CREDENTIALS'),
+               (base+'?sslmode=disable','DB_URI_PARAMETERS')]
+        for uri, reason in cases:
+            with self.subTest(reason=reason), self.assertRaises(storage.ConnectionConfigError) as caught:
+                storage.connection(uri)
+            self.assertEqual(caught.exception.reason,reason)
+            self.assertNotIn('synthetic',str(caught.exception))
+
     def test_database_scope(self):
         host = f'db.{storage.PROJECT}.supabase.co'
         good = f'postgresql://postgres:synthetic@{host}:5432/postgres'

@@ -103,6 +103,15 @@ class Preflight(unittest.TestCase):
         with self.patch.object(self.probe.cloud,"request",return_value=reply), self.patch.object(self.probe.storage,"inventory") as inventory:
             with self.assertRaises(ValueError): self.probe.preflight(self.env)
             inventory.assert_not_called()
+    def test_safe_database_validation_diagnostic(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        out=StringIO()
+        reply=({},json.dumps({"access_token":"mock","token_type":"Bearer","scope":"https://www.googleapis.com/auth/drive.file"}).encode())
+        with self.patch.object(self.probe.cloud,"request",return_value=reply), self.patch.object(self.probe.cloud,"verify_folder"), self.patch.object(self.probe.storage,"inventory",side_effect=self.probe.storage.ConnectionConfigError("DB_URI_HOST")), redirect_stdout(out):
+            with self.assertRaises(self.probe.storage.ConnectionConfigError): self.probe.preflight(self.env)
+        self.assertIn("DB_URI_HOST",out.getvalue())
+        self.assertNotIn("mock",out.getvalue())
     def test_synthetic_only(self):
         renewal=({},json.dumps({"access_token":"mock","token_type":"Bearer","scope":"https://www.googleapis.com/auth/drive.file"}).encode())
         buckets=({},json.dumps([{"id":"photos"}]).encode())
