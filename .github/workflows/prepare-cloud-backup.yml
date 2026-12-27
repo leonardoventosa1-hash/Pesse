@@ -7,6 +7,7 @@ on:
       - 'scripts/test-backup-roundtrip.py'
       - 'scripts/test-backup-postgres.sh'
       - 'scripts/backup-cloud.py'
+      - 'scripts/preflight-cloud.py'
       - 'scripts/backup_storage_cloud.py'
       - 'scripts/test-storage-cloud.py'
       - 'scripts/verify-backup.mjs'
@@ -33,6 +34,8 @@ jobs:
         run: bash scripts/install-backup-tools.sh
       - name: Test retention safety without secrets or deletion
         run: python3 scripts/test-backup-retention.py
+      - name: Confirm preflight script syntax
+        run: python3 -m py_compile scripts/preflight-cloud.py
       - name: Test encrypted Drive transport with simulated API
         run: python3 scripts/test-backup-cloud.py
       - name: Test inventory, download limits and safe paths

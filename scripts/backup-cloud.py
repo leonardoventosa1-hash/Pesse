@@ -57,9 +57,11 @@ def verify_folder(token, folder, send=request):
             and check.get("capabilities",{}).get("canAddChildren") is True):
         raise RuntimeError("Destination is not a verified private writable folder")
 
-def upload(path, token, folder, send=request):
+def upload(path, token, folder, send=request, *, purpose="backup"):
     validate_folder_id(folder)
-    if not re.fullmatch(r"pesse-\d{8}-\d{6}\.tar\.gz\.age", path.name):
+    patterns = {"backup": r"pesse-\d{8}-\d{6}\.tar\.gz\.age",
+                "preflight": r"pesse-preflight-\d{8}-\d{6}\.txt\.age"}
+    if purpose not in patterns or not re.fullmatch(patterns[purpose], path.name):
         raise ValueError("Invalid backup name")
     size = path.stat().st_size
     if not 0 < size <= 50_000_000:
@@ -71,7 +73,7 @@ def upload(path, token, folder, send=request):
     auth = {"Authorization": "Bearer " + token}
     verify_folder(token,folder,send)
     metadata = json.dumps({"name":path.name,"parents":[folder],"mimeType":MIME,
-                           "appProperties":{"pesseBackup":"v1","sha256":sha}}).encode()
+                           "appProperties":{("pesseBackup" if purpose=="backup" else "pessePreflight"):"v1","sha256":sha}}).encode()
     headers, _ = send(UPLOAD+"?uploadType=resumable&fields="+FIELDS, "POST", metadata,
                      {**auth,"Content-Type":"application/json","X-Upload-Content-Type":MIME,
                       "X-Upload-Content-Length":str(size)})

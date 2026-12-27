@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type BACKUP to request the first real backup"
+        description: "Type CHECK for synthetic connectivity only (BACKUP remains disabled)"
         required: true
         type: string
 permissions:
@@ -12,6 +12,29 @@ concurrency:
   group: pesse-production-backup
   cancel-in-progress: false
 jobs:
+  preflight:
+    if: ${{ github.ref == 'refs/heads/main' && inputs.confirm == 'CHECK' }}
+    environment: pesse-backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned runner tools without credentials
+        run: bash scripts/install-backup-tools.sh
+      - name: Verify connectivity and synthetic encrypted upload only
+        env:
+          PESSE_BACKUP_ENABLE: ${{ vars.PESSE_BACKUP_ENABLE }}
+          PESSE_DB_URL: ${{ secrets.PESSE_DB_URL }}
+          PESSE_SUPABASE_URL: ${{ vars.PESSE_SUPABASE_URL }}
+          PESSE_SUPABASE_SECRET_KEY: ${{ secrets.PESSE_SUPABASE_SECRET_KEY }}
+          PESSE_AGE_RECIPIENT: ${{ vars.PESSE_AGE_RECIPIENT }}
+          PESSE_DRIVE_CLIENT_ID: ${{ secrets.PESSE_DRIVE_CLIENT_ID }}
+          PESSE_DRIVE_CLIENT_SECRET: ${{ secrets.PESSE_DRIVE_CLIENT_SECRET }}
+          PESSE_DRIVE_REFRESH_TOKEN: ${{ secrets.PESSE_DRIVE_REFRESH_TOKEN }}
+          PESSE_DRIVE_FOLDER_ID: ${{ vars.PESSE_DRIVE_FOLDER_ID }}
+        run: python3 scripts/preflight-cloud.py
   backup:
     # Deliberate hard stop; remove false only after review of credentials,
     # pinned dependencies, export budget and recovery prerequisites.
