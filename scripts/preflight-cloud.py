@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import subprocess
 import tempfile
 import urllib.parse as url
 
@@ -41,7 +42,18 @@ def preflight(env):
     cloud.verify_folder(token, folder)
     print("Drive token and private writable destination: OK")
     # Read metadata only, with the same size and count limits as the real exporter.
-    plan = storage.inventory(env["PESSE_DB_URL"])
+    try:
+        plan = storage.inventory(env["PESSE_DB_URL"])
+    except storage.ConnectionConfigError as exc:
+        print("PostgreSQL connection configuration rejected: "+exc.reason, flush=True)
+        raise
+    except subprocess.CalledProcessError:
+        print("PostgreSQL read-only query failed (authentication, network or query).", flush=True)
+        raise
+    except ValueError as exc:
+        reasons = {"Unexpected inventory count", "Invalid bucket", "Invalid object metadata", "Storage budget exceeded before download"}
+        print("Inventory validation rejected: "+(str(exc) if str(exc) in reasons else "unclassified metadata"), flush=True)
+        raise
     print("PostgreSQL read-only inventory and limits: OK")
     # Read bucket metadata only; never fetch any object bytes.
     buckets = cloud.decode(cloud.request(storage.ENDPOINT + "/storage/v1/bucket",

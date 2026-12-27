@@ -30,18 +30,36 @@ def child_env():
     return {key: os.environ[key] for key in ('PATH','HOME','LANG','TMPDIR','DOCKER_HOST')
             if key in os.environ}
 
+class ConnectionConfigError(ValueError):
+    """Fixed diagnostic identifier only; never hold the connection string."""
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(reason)
+
 def connection(uri):
-    parsed = url.urlsplit(uri)
-    host = parsed.hostname or ''
-    user = url.unquote(parsed.username or '')
+    try:
+        parsed = url.urlsplit(uri)
+        host = parsed.hostname or ''
+        user = url.unquote(parsed.username or '')
+        port = parsed.port
+    except (TypeError, ValueError):
+        raise ConnectionConfigError('DB_URI_PARSE') from None
+    if parsed.scheme not in ('postgres', 'postgresql'):
+        raise ConnectionConfigError('DB_URI_SCHEME')
     direct = host == f'db.{PROJECT}.supabase.co'
-    pooled = (re.fullmatch(r'[a-z0-9-]+\.pooler\.supabase\.com', host)
-              and user.endswith('.' + PROJECT))
-    if (parsed.scheme not in ('postgres', 'postgresql') or not (direct or pooled)
-            or parsed.port not in (None, 5432) or parsed.path != '/postgres'
-            or not parsed.password or not user or parsed.fragment
-            or parsed.query not in ('', 'sslmode=require', 'sslmode=verify-full')):
-        raise ValueError('Expected direct or session connection to Pesse')
+    pool_host = bool(re.fullmatch(r'[a-z0-9-]+\.pooler\.supabase\.com', host))
+    if not (direct or pool_host):
+        raise ConnectionConfigError('DB_URI_HOST')
+    if pool_host and not user.endswith('.' + PROJECT):
+        raise ConnectionConfigError('DB_URI_POOLER_USER')
+    if port not in (None, 5432):
+        raise ConnectionConfigError('DB_URI_PORT')
+    if parsed.path != '/postgres':
+        raise ConnectionConfigError('DB_URI_DATABASE')
+    if not parsed.password or not user:
+        raise ConnectionConfigError('DB_URI_CREDENTIALS')
+    if parsed.fragment or parsed.query not in ('', 'sslmode=require', 'sslmode=verify-full'):
+        raise ConnectionConfigError('DB_URI_PARAMETERS')
     return dict(child_env(), PGHOST=host, PGPORT='5432', PGUSER=user,
                 PGPASSWORD=url.unquote(parsed.password), PGDATABASE='postgres',
                 PGSSLMODE='verify-full' if parsed.query.endswith('verify-full') else 'require',
