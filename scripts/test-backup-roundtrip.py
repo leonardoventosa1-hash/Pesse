@@ -4,6 +4,7 @@ import json, subprocess, tempfile, os
 spec=importlib.util.spec_from_file_location("cloud",Path(__file__).with_name("backup-cloud.py"))
 cloud=importlib.util.module_from_spec(spec); spec.loader.exec_module(cloud)
 root=Path(__file__).resolve().parent.parent
+FIXTURE_FOLDER = "test-folder-id-0123456789"
 def run(*args):
     subprocess.run(args,check=True,cwd=root)
 with tempfile.TemporaryDirectory(prefix="pesse-synthetic-") as tmp:
@@ -53,18 +54,18 @@ with tempfile.TemporaryDirectory(prefix="pesse-synthetic-") as tmp:
     run("tar","-czf",str(archive),"-C",str(source),".")
     run("age","-r",recipient,"-o",str(encrypted),str(archive))
     remote=p/"mock-drive.age"
-    meta={"id":"synthetic-id","name":encrypted.name,"size":str(encrypted.stat().st_size),"sha256Checksum":cloud.digest(encrypted),"parents":[cloud.FOLDER],"shared":False,"trashed":False}
+    meta={"id":"synthetic-id","name":encrypted.name,"size":str(encrypted.stat().st_size),"sha256Checksum":cloud.digest(encrypted),"parents":[FIXTURE_FOLDER],"shared":False,"trashed":False}
     def send(endpoint,method="GET",body=None,headers=None):
         assert headers["Authorization"]=="Bearer fictional-token"
-        if endpoint.startswith(cloud.DRIVE+"/"+cloud.FOLDER+"?"):
-            return {},json.dumps({"id":cloud.FOLDER,"mimeType":"application/vnd.google-apps.folder","shared":False,"trashed":False,"capabilities":{"canAddChildren":True}}).encode()
+        if endpoint.startswith(cloud.DRIVE+"/"+FIXTURE_FOLDER+"?"):
+            return {},json.dumps({"id":FIXTURE_FOLDER,"mimeType":"application/vnd.google-apps.folder","shared":False,"trashed":False,"capabilities":{"canAddChildren":True}}).encode()
         if method=="POST":
             return {"Location":cloud.UPLOAD+"?upload_id=fixture"},b""
         if method=="PUT":
             remote.write_bytes(body.read())
         assert cloud.digest(remote)==meta["sha256Checksum"]
         return {},json.dumps(meta).encode()
-    cloud.upload(encrypted,"fictional-token",send=send)
+    cloud.upload(encrypted,"fictional-token",FIXTURE_FOLDER,send=send)
     recovered=p/"restored"; recovered.mkdir()
     run("age","-d","-i",str(key),"-o",str(p/"restored.tar.gz"),str(remote))
     run("tar","-xzf",str(p/"restored.tar.gz"),"-C",str(recovered))

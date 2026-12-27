@@ -14,7 +14,6 @@ import urllib.parse as url
 import urllib.request as http
 
 ROOT = Path(__file__).resolve().parent.parent
-FOLDER = "1pUMum9LUBzXIwUK-cDqJyGQCqma36Rk6"
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 FIELDS = "id,name,size,sha256Checksum,parents,shared,trashed"
@@ -44,7 +43,22 @@ def validate_remote(remote, name, size, sha, folder):
             and remote.get("shared") is False and remote.get("trashed") is False):
         raise RuntimeError("Drive verification failed")
 
-def upload(path, token, folder=FOLDER, send=request):
+def validate_folder_id(folder):
+    if not isinstance(folder,str) or not re.fullmatch(r"[A-Za-z0-9_-]{15,150}",folder):
+        raise ValueError("Expected an explicit Drive folder ID")
+    return folder
+
+def verify_folder(token, folder, send=request):
+    validate_folder_id(folder)
+    auth = {"Authorization": "Bearer " + token}
+    check = decode(send(DRIVE+"/"+folder+"?fields=id,mimeType,shared,trashed,capabilities(canAddChildren)", headers=auth))
+    if not (check.get("id")==folder and check.get("mimeType")=="application/vnd.google-apps.folder"
+            and check.get("shared") is False and check.get("trashed") is False
+            and check.get("capabilities",{}).get("canAddChildren") is True):
+        raise RuntimeError("Destination is not a verified private writable folder")
+
+def upload(path, token, folder, send=request):
+    validate_folder_id(folder)
     if not re.fullmatch(r"pesse-\d{8}-\d{6}\.tar\.gz\.age", path.name):
         raise ValueError("Invalid backup name")
     size = path.stat().st_size
@@ -55,11 +69,7 @@ def upload(path, token, folder=FOLDER, send=request):
             raise ValueError("Not an age archive")
     sha = digest(path)
     auth = {"Authorization": "Bearer " + token}
-    check = decode(send(DRIVE+"/"+folder+"?fields=id,mimeType,shared,trashed,capabilities(canAddChildren)", headers=auth))
-    if not (check.get("id")==folder and check.get("mimeType")=="application/vnd.google-apps.folder"
-            and check.get("shared") is False and check.get("trashed") is False
-            and check.get("capabilities",{}).get("canAddChildren") is True):
-        raise RuntimeError("Destination is not a verified private writable folder")
+    verify_folder(token,folder,send)
     metadata = json.dumps({"name":path.name,"parents":[folder],"mimeType":MIME,
                            "appProperties":{"pesseBackup":"v1","sha256":sha}}).encode()
     headers, _ = send(UPLOAD+"?uploadType=resumable&fields="+FIELDS, "POST", metadata,
@@ -93,7 +103,7 @@ def run(args, env=None):
 
 def backup(env):
     required=("PESSE_DB_URL","PESSE_SUPABASE_URL","PESSE_SUPABASE_SECRET_KEY","PESSE_AGE_RECIPIENT",
-              "PESSE_DRIVE_CLIENT_ID","PESSE_DRIVE_CLIENT_SECRET","PESSE_DRIVE_REFRESH_TOKEN")
+              "PESSE_DRIVE_CLIENT_ID","PESSE_DRIVE_CLIENT_SECRET","PESSE_DRIVE_REFRESH_TOKEN","PESSE_DRIVE_FOLDER_ID")
     if env.get("PESSE_BACKUP_ENABLE")!="true" or any(not env.get(k) for k in required):
         raise ValueError("Backup disabled or configuration incomplete")
     if not re.fullmatch(r"sb_secret_[A-Za-z0-9_-]+",env["PESSE_SUPABASE_SECRET_KEY"]):
@@ -102,6 +112,10 @@ def backup(env):
         raise ValueError("Unexpected Supabase project")
     if not re.fullmatch(r"age1[0-9a-z]+",env["PESSE_AGE_RECIPIENT"]):
         raise ValueError("Expected public age recipient")
+    # Fail before accessing Supabase if the configured Drive destination is invalid.
+    folder=validate_folder_id(env["PESSE_DRIVE_FOLDER_ID"])
+    token=refresh_token(env)
+    verify_folder(token,folder)
     # Require the installed CLI to support the pinned dump interface.
     help_text=subprocess.check_output(["supabase","db","dump","--help"],text=True,stderr=subprocess.DEVNULL,env=storage.child_env(),timeout=30)
     flag="--db-url" if "--db-url" in help_text else None
@@ -124,7 +138,7 @@ def backup(env):
         archive=base/"plain.tar.gz"; encrypted=base/("pesse-"+stamp+".tar.gz.age")
         run(["tar","-czf",str(archive),"-C",str(work),"."])
         run(["age","-r",env["PESSE_AGE_RECIPIENT"],"-o",str(encrypted),str(archive)])
-        file_id, sha = upload(encrypted,refresh_token(env))
+        file_id, sha = upload(encrypted,token,folder)
         record = {"status":"verified-upload","created_utc":stamp,"bytes":encrypted.stat().st_size,"sha256":sha}
         # Runner summary contains no account identifiers, paths or credentials.
         if env.get("GITHUB_STEP_SUMMARY"):
