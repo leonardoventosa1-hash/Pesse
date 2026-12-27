@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory(prefix="pesse-synthetic-") as tmp:
     run("node","scripts/verify-backup.mjs",str(source))
     key=p/"ephemeral-key"; run("age-keygen","-o",str(key))
     recipient=subprocess.check_output(["age-keygen","-y",str(key)],text=True).strip()
+    assert recipient.startswith("age1pq1"), "Expected a post-quantum hybrid recipient"
     archive=p/"plain.tar.gz"; encrypted=p/"pesse-20261209-060000.tar.gz.age"
     run("tar","-czf",str(archive),"-C",str(source),".")
     run("age","-r",recipient,"-o",str(encrypted),str(archive))

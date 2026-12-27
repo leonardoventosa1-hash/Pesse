@@ -16,7 +16,7 @@
 Planificador de solo lectura (scripts/backup-retention.py). Conserva siete días recientes, última copia por semana dentro de 35 días, última de cada uno de doce meses calendario y una por año. Conserva al menos dos copias verificadas. Si no hay copia reciente de máximo 36 horas, no propone eliminaciones. Los archivos desconocidos y no verificados quedan fuera. No implementa eliminación ni verifica por sí mismo los hashes: el futuro adaptador debe suministrar exclusivamente inventario de la carpeta y estado de verificación confiable. Revisar la propuesta antes de implementar envío a papelera; nunca borrar de forma permanente automáticamente.
 
 ## Activación pendiente
-1. Generar par age en dispositivo confiable y proteger dos copias de la clave privada.
+1. Generar par age poscuántico (age >= 1.3; se usa v1.4.0) en dispositivo confiable y proteger dos copias de la clave privada. Verificar cifrado y descifrado de un archivo ficticio antes de configurar únicamente el destinatario público.
 2. Configurar acceso de exportación de Supabase y autorización OAuth de Drive; comprobar costos y cuotas.
 3. Validar el acceso de lectura del inventario, la descarga autenticada y la subida a la carpeta de destino con una prueba autorizada. Revisar versiones y cuotas.
 4. Probar con datos ficticios, después copia real cifrada y recuperación aislada.
@@ -44,6 +44,6 @@ El registro de ejecución incluye fecha UTC, tamaño, huella y estado de subida 
 6. No cambiar alias/DNS ni restaurar sobre producción sin autorización separada. Limpiar copias descifradas y conservar registros de prueba sin datos privados.
 
 ## Ensayo integrado del ejecutor
-El instalador comprueba la huella de Supabase CLI v2.48.3 e instala age y PostgreSQL desde paquetes firmados de Ubuntu. Revisar versiones y compatibilidad antes de producción.
+El instalador comprueba las huellas SHA-256 de Supabase CLI v2.48.3 y del binario oficial age v1.4.0 (Linux amd64), instala PostgreSQL desde paquetes firmados de Ubuntu y exige la versión fijada de age y age-keygen. El ensayo verifica un destinatario híbrido poscuántico con una clave efímera. Revisar versiones y compatibilidad antes de producción.
 
 El ensayo scripts/test-backup-postgres.sh inicia PostgreSQL temporal por socket local, sin conexión a Supabase. Genera esquema y datos con pg_dump y usa una definición de rol ficticia. Cifra con una clave age efímera, simula Drive y restaura en otra base del mismo clúster. Compara notas, autor, permisos, política RLS e imagen. No prueba el OAuth, la exportación de roles de Supabase ni la recuperación de datos reales. No publica artefactos.
