@@ -26,7 +26,7 @@ jobs:
       - name: Verify connectivity and synthetic encrypted upload only
         env:
           PESSE_BACKUP_ENABLE: ${{ vars.PESSE_BACKUP_ENABLE }}
-          PESSE_DB_URL: ${{ secrets.PESSE_DB_URL }}
+          PESSE_DB_PASSWORD: ${{ secrets.PESSE_DB_PASSWORD }}
           PESSE_SUPABASE_URL: ${{ vars.PESSE_SUPABASE_URL }}
           PESSE_SUPABASE_SECRET_KEY: ${{ secrets.PESSE_SUPABASE_SECRET_KEY }}
           PESSE_AGE_RECIPIENT: ${{ vars.PESSE_AGE_RECIPIENT }}
@@ -59,7 +59,7 @@ jobs:
       - name: Execute verified encrypted backup
         env:
           PESSE_BACKUP_ENABLE: ${{ vars.PESSE_BACKUP_ENABLE }}
-          PESSE_DB_URL: ${{ secrets.PESSE_DB_URL }}
+          PESSE_DB_PASSWORD: ${{ secrets.PESSE_DB_PASSWORD }}
           PESSE_SUPABASE_URL: ${{ vars.PESSE_SUPABASE_URL }}
           PESSE_SUPABASE_SECRET_KEY: ${{ secrets.PESSE_SUPABASE_SECRET_KEY }}
           PESSE_AGE_RECIPIENT: ${{ vars.PESSE_AGE_RECIPIENT }}

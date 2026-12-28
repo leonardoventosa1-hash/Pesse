@@ -36,6 +36,43 @@ class ConnectionConfigError(ValueError):
         self.reason = reason
         super().__init__(reason)
 
+def configured_uri(env):
+    """For the protected runner, assemble the fixed Pesse session pooler URI in memory.
+    The legacy URI is accepted only when explicitly supplied by a local/test caller.
+    """
+    password = env.get('PESSE_DB_PASSWORD')
+    legacy = env.get('PESSE_DB_URL')
+    if password and legacy:
+        raise ConnectionConfigError('DB_CONFIG_AMBIGUOUS')
+    if password:
+        if (not password.strip() or any(c in password for c in '\r\n\x00')
+                or password.startswith(('postgresql://', 'postgres://'))
+                or password in ('[YOUR-PASSWORD]', 'YOUR-PASSWORD', '[YOUR_PASSWORD]')):
+            raise ConnectionConfigError('DB_PASSWORD_FORMAT')
+        uri = ('postgresql://postgres.' + PROJECT + ':' + url.quote(password, safe='')
+               + '@aws-1-us-west-2.pooler.supabase.com:5432/postgres?sslmode=require')
+        connection(uri)
+        return uri
+    if legacy:
+        return legacy
+    raise ConnectionConfigError('DB_PASSWORD_MISSING')
+
+class DatabaseQueryError(RuntimeError):
+    """Only a fixed category, never a raw subprocess message."""
+    pass
+
+def query_failure(stderr):
+    message = (stderr or b'').decode('utf-8', errors='replace').lower()
+    if any(s in message for s in ('password authentication failed', 'invalid password', 'authentication failed')):
+        return 'DB_AUTHENTICATION'
+    if any(s in message for s in ('tenant or user not found', 'role does not exist')):
+        return 'DB_POOLER_ACCOUNT'
+    if any(s in message for s in ('timeout expired', 'connection timed out', 'could not connect to server', 'could not translate host name', 'network is unreachable')):
+        return 'DB_NETWORK'
+    if 'permission denied' in message:
+        return 'DB_PERMISSION'
+    return 'DB_QUERY_FAILED'
+
 def connection(uri):
     try:
         parsed = url.urlsplit(uri)
@@ -66,9 +103,14 @@ def connection(uri):
                 PGCONNECT_TIMEOUT='15', PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=30000')
 
 def inventory(uri):
-    raw = subprocess.check_output(
-        ['psql', '-X', '-w', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', INVENTORY],
-        env=connection(uri), stderr=subprocess.DEVNULL, timeout=60)
+    try:
+        raw = subprocess.check_output(
+            ['psql', '-X', '-w', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', INVENTORY],
+            env=connection(uri), stderr=subprocess.PIPE, timeout=60)
+    except subprocess.CalledProcessError as exc:
+        raise DatabaseQueryError(query_failure(exc.stderr)) from None
+    except subprocess.TimeoutExpired:
+        raise DatabaseQueryError('DB_NETWORK') from None
     return validate(json.loads(raw))
 
 def valid(part):

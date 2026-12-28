@@ -81,6 +81,45 @@ class CloudStorage(unittest.TestCase):
             self.assertEqual(caught.exception.reason,reason)
             self.assertNotIn('synthetic',str(caught.exception))
 
+    def test_fixed_pooler_password_special_chars(self):
+        password = 'fake:@/?#% +ñ'
+        uri = storage.configured_uri({'PESSE_DB_PASSWORD': password})
+        config = storage.connection(uri)
+        self.assertEqual(config['PGPASSWORD'], password)
+        self.assertEqual(config['PGHOST'], 'aws-1-us-west-2.pooler.supabase.com')
+        self.assertEqual(config['PGUSER'], 'postgres.' + storage.PROJECT)
+        self.assertEqual(config['PGPORT'], '5432')
+        self.assertEqual(config['PGSSLMODE'], 'require')
+
+    def test_password_configuration_rejects_bad_values(self):
+        for env, category in [
+            ({}, 'DB_PASSWORD_MISSING'),
+            ({'PESSE_DB_PASSWORD': 'postgresql://fake'}, 'DB_PASSWORD_FORMAT'),
+            ({'PESSE_DB_PASSWORD': 'fake\npassword'}, 'DB_PASSWORD_FORMAT'),
+            ({'PESSE_DB_PASSWORD': 'fake', 'PESSE_DB_URL': 'fake'}, 'DB_CONFIG_AMBIGUOUS'),
+        ]:
+            with self.subTest(category=category), self.assertRaises(storage.ConnectionConfigError) as caught:
+                storage.configured_uri(env)
+            self.assertEqual(caught.exception.reason, category)
+            self.assertNotIn('fake', str(caught.exception))
+
+    def test_query_error_categories(self):
+        from unittest.mock import patch
+        uri = storage.configured_uri({'PESSE_DB_PASSWORD': 'fake'})
+        for message, category in [
+            (b'FATAL: password authentication failed: fake', 'DB_AUTHENTICATION'),
+            (b'FATAL: Tenant or user not found: fake', 'DB_POOLER_ACCOUNT'),
+            (b'connection timed out: fake', 'DB_NETWORK'),
+            (b'ERROR: permission denied: fake', 'DB_PERMISSION'),
+            (b'unknown response fake', 'DB_QUERY_FAILED'),
+        ]:
+            error = subprocess.CalledProcessError(2, 'psql', stderr=message)
+            with self.subTest(category=category), patch.object(storage.subprocess, 'check_output', side_effect=error):
+                with self.assertRaises(storage.DatabaseQueryError) as caught:
+                    storage.inventory(uri)
+                self.assertEqual(str(caught.exception), category)
+                self.assertNotIn('fake', str(caught.exception))
+
     def test_database_scope(self):
         host = f'db.{storage.PROJECT}.supabase.co'
         good = f'postgresql://postgres:synthetic@{host}:5432/postgres'
