@@ -113,6 +113,8 @@ class Preflight(unittest.TestCase):
         self.assertIn("DB_URI_HOST",out.getvalue())
         self.assertNotIn("mock",out.getvalue())
     def test_synthetic_only(self):
+        del self.env["PESSE_DB_URL"]
+        self.env["PESSE_DB_PASSWORD"] = "synthetic:@%#password"
         renewal=({},json.dumps({"access_token":"mock","token_type":"Bearer","scope":"https://www.googleapis.com/auth/drive.file"}).encode())
         buckets=({},json.dumps([{"id":"photos"}]).encode())
         def encrypt(args):
@@ -126,7 +128,7 @@ class Preflight(unittest.TestCase):
         with self.patch.object(self.probe.cloud,"request",side_effect=[renewal,buckets]) as req, self.patch.object(self.probe.cloud,"verify_folder"), self.patch.object(self.probe.storage,"inventory",return_value={"buckets":[{"name":"photos"}]}) as inv, self.patch.object(self.probe.cloud,"run",side_effect=encrypt), self.patch.object(self.probe.cloud,"upload",side_effect=upload):
             self.probe.preflight(self.env)
             self.assertEqual(req.call_count,2)
-            inv.assert_called_once_with("mock")
+            inv.assert_called_once_with(self.probe.storage.configured_uri(self.env))
 
 if __name__=="__main__":
     unittest.main()

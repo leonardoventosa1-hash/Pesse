@@ -17,7 +17,7 @@ spec.loader.exec_module(cloud)
 storage = cloud.storage
 
 def preflight(env):
-    required = ("PESSE_DB_URL", "PESSE_SUPABASE_URL", "PESSE_SUPABASE_SECRET_KEY",
+    required = ("PESSE_SUPABASE_URL", "PESSE_SUPABASE_SECRET_KEY",
                 "PESSE_AGE_RECIPIENT", "PESSE_DRIVE_CLIENT_ID", "PESSE_DRIVE_CLIENT_SECRET",
                 "PESSE_DRIVE_REFRESH_TOKEN", "PESSE_DRIVE_FOLDER_ID")
     if any(not env.get(key) for key in required):
@@ -43,12 +43,12 @@ def preflight(env):
     print("Drive token and private writable destination: OK")
     # Read metadata only, with the same size and count limits as the real exporter.
     try:
-        plan = storage.inventory(env["PESSE_DB_URL"])
+        plan = storage.inventory(storage.configured_uri(env))
     except storage.ConnectionConfigError as exc:
         print("PostgreSQL connection configuration rejected: "+exc.reason, flush=True)
         raise
-    except subprocess.CalledProcessError:
-        print("PostgreSQL read-only query failed (authentication, network or query).", flush=True)
+    except storage.DatabaseQueryError as exc:
+        print("PostgreSQL read-only query failed: "+str(exc), flush=True)
         raise
     except ValueError as exc:
         reasons = {"Unexpected inventory count", "Invalid bucket", "Invalid object metadata", "Storage budget exceeded before download"}

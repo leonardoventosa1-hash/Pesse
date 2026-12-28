@@ -104,10 +104,11 @@ def run(args, env=None):
     subprocess.run(args,cwd=ROOT,env=storage.child_env() if env is None else env,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=900)
 
 def backup(env):
-    required=("PESSE_DB_URL","PESSE_SUPABASE_URL","PESSE_SUPABASE_SECRET_KEY","PESSE_AGE_RECIPIENT",
+    required=("PESSE_SUPABASE_URL","PESSE_SUPABASE_SECRET_KEY","PESSE_AGE_RECIPIENT",
               "PESSE_DRIVE_CLIENT_ID","PESSE_DRIVE_CLIENT_SECRET","PESSE_DRIVE_REFRESH_TOKEN","PESSE_DRIVE_FOLDER_ID")
     if env.get("PESSE_BACKUP_ENABLE")!="true" or any(not env.get(k) for k in required):
         raise ValueError("Backup disabled or configuration incomplete")
+    db_url = storage.configured_uri(env)
     if not re.fullmatch(r"sb_secret_[A-Za-z0-9_-]+",env["PESSE_SUPABASE_SECRET_KEY"]):
         raise ValueError("Expected dedicated modern Supabase secret key")
     if env["PESSE_SUPABASE_URL"] != storage.ENDPOINT:
@@ -128,13 +129,13 @@ def backup(env):
         base=Path(tmp); work=base/"data"; work.mkdir()
         # Test the public recipient before reading from the database.
         run(["age","-r",env["PESSE_AGE_RECIPIENT"],"-o",str(base/"probe.age"),os.devnull])
-        plan = storage.inventory(env["PESSE_DB_URL"])
-        dbargs=["supabase","db","dump",flag,env["PESSE_DB_URL"]]
+        plan = storage.inventory(db_url)
+        dbargs=["supabase","db","dump",flag,db_url]
         for name,opts in [("roles.sql",["--role-only"]),("schema.sql",[]),
                           ("data.sql",["--use-copy","--data-only","-x","storage.buckets_vectors","-x","storage.vector_indexes"])]:
             run(dbargs+["-f",str(work/name)]+opts)
         storage.copy_storage(work, plan, env["PESSE_SUPABASE_SECRET_KEY"])
-        storage.check_snapshot(plan, storage.inventory(env["PESSE_DB_URL"]))
+        storage.check_snapshot(plan, storage.inventory(db_url))
         run(["node","scripts/verify-backup.mjs",str(work)])
         (work/"backup-info.json").write_text(json.dumps({"created_utc":stamp,"scope":"logical dump and storage; not atomic"}))
         archive=base/"plain.tar.gz"; encrypted=base/("pesse-"+stamp+".tar.gz.age")
