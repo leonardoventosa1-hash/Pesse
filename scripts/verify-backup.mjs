@@ -44,5 +44,21 @@ for(const name of ["roles.sql","schema.sql","data.sql"]){
  const file=await stat(path.join(root,name));
  if(!file.isFile()||file.size===0)throw Error("Archivo SQL vacío o inválido: "+name);
 }
+// Local and legacy exports may not include cloud metadata.
+const info=await readFile(path.join(root,"backup-info.json"),"utf8").catch(e=>{
+ if(e.code!=="ENOENT") throw e;
+ return null;
+});
+if(info!==null){
+ const hashes=JSON.parse(info.replace(/^\uFEFF/,"")).sha256;
+ if(hashes){
+  for(const name of ["roles.sql","schema.sql","data.sql","storage-manifest.json","recovery.json"]){
+   const bytes=await readFile(path.join(root,name));
+   if(createHash("sha256").update(bytes).digest("hex")!==hashes[name])
+    throw Error("Contenido modificado en "+name);
+  }
+  console.log("Huellas SQL, inventario y metadatos verificadas.");
+ }
+}
 console.log("Copia íntegra: "+keys.size+" archivos de Storage y "+total+" bytes comprobados. SQL presente.");
 console.log("Integridad no equivale a una restauración exitosa. Probarla en un entorno aislado.");

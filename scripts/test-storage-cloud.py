@@ -35,6 +35,17 @@ class CloudStorage(unittest.TestCase):
         self.assertNotEqual(subprocess.run(['node','scripts/verify-backup.mjs',str(self.root)],
                                             capture_output=True).returncode,0)
 
+    def test_cloud_sql_tampering(self):
+        for name in ("roles.sql","data.sql","schema.sql","recovery.json"):
+            (self.root/name).write_text("fixture")
+        (self.root/"storage-manifest.json").write_text(json.dumps({"files":[],"buckets":[]}))
+        hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in self.root.iterdir()}
+        (self.root/"backup-info.json").write_text(json.dumps({"sha256":hashes}))
+        verify=["node","scripts/verify-backup.mjs",str(self.root)]
+        subprocess.run(verify,capture_output=True,check=True)
+        (self.root/"data.sql").write_text("changed")
+        self.assertNotEqual(subprocess.run(verify,capture_output=True).returncode,0)
+
     def test_over_budget_before_network(self):
         self.item['bytes'] = storage.MAX_BYTES + 1
         with self.assertRaises(ValueError):

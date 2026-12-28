@@ -130,5 +130,89 @@ class Preflight(unittest.TestCase):
             self.assertEqual(req.call_count,2)
             inv.assert_called_once_with(self.probe.storage.configured_uri(self.env))
 
+class ExportChecks(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"data.sql"
+        self.sql=(b'COPY "public"."articles" ("id","title") FROM stdin;\n'
+                  b'1\tTitle\\nsecond line\n\\.\n'
+                  b'COPY auth.users (id) FROM stdin;\n\\.\n')
+        self.expected={"public.articles":1,"auth.users":0}
+
+    def test_quoted_copy_empty_table_and_escaped_newline(self):
+        self.path.write_bytes(self.sql)
+        cloud.verify_rows(self.path,self.expected)
+
+    def test_wrong_count_missing_duplicate_and_truncated_copy(self):
+        for content in (self.sql.replace(b'1\tTitle',b'2\tAnother\n1\tTitle'),
+                        self.sql.split(b'COPY auth')[0],self.sql*2,self.sql[:-3]):
+            with self.subTest(content=content), self.assertRaises(RuntimeError):
+                self.path.write_bytes(content)
+                cloud.verify_rows(self.path,self.expected)
+
+    def test_broad_scope_blocks_real_export(self):
+        from unittest.mock import patch
+        response=({},json.dumps({"access_token":"mock","token_type":"bearer",
+                                 "scope":"https://www.googleapis.com/auth/drive"}).encode())
+        env={key:"mock" for key in ("PESSE_DRIVE_CLIENT_ID","PESSE_DRIVE_CLIENT_SECRET","PESSE_DRIVE_REFRESH_TOKEN")}
+        with patch.object(cloud,"request",return_value=response), self.assertRaises(ValueError):
+            cloud.refresh_token(env)
+
+    def test_full_pipeline_without_network(self):
+        import subprocess, tarfile, shutil
+        from unittest.mock import patch
+        from contextlib import ExitStack
+        env={"PESSE_BACKUP_ENABLE":"true","PESSE_DB_PASSWORD":"synthetic",
+             "PESSE_SUPABASE_URL":cloud.storage.ENDPOINT,"PESSE_SUPABASE_SECRET_KEY":"sb_secret_mock",
+             "PESSE_AGE_RECIPIENT":"age1mock","PESSE_DRIVE_CLIENT_ID":"mock",
+             "PESSE_DRIVE_CLIENT_SECRET":"mock","PESSE_DRIVE_REFRESH_TOKEN":"mock",
+             "PESSE_DRIVE_FOLDER_ID":FIXTURE_FOLDER}
+        def run(args):
+            if args[0]=="supabase":
+                path=Path(args[args.index("-f")+1])
+                path.write_bytes(self.sql if path.name=="data.sql" else b"-- synthetic")
+            elif args[0]=="age":
+                if args[-1]!=cloud.os.devnull:
+                    shutil.copyfile(args[-1],args[-2])
+            else:
+                self.assertIn(args[0],["node","tar"])
+                subprocess.run(args,check=True,stdout=subprocess.DEVNULL)
+        def populate(work,plan,key):
+            folder=work/"storage"/"images"
+            folder.mkdir(parents=True)
+            (folder/"test").write_bytes(b"abc")
+            (work/"storage-manifest.json").write_text(json.dumps({"buckets":[{"name":"images","public":True}],
+                "files":[{"bucket":"images","path":"test","bytes":3,"sha256":hashlib.sha256(b"abc").hexdigest()}]}))
+        def upload(path,token,folder):
+            with tarfile.open(path) as archive:
+                info=json.load(archive.extractfile("./backup-info.json"))
+                self.assertEqual(len(info["sha256"]),5)
+                for name,sha in info["sha256"].items():
+                    self.assertEqual(hashlib.sha256(archive.extractfile("./"+name).read()).hexdigest(),sha)
+            return "fixture",cloud.digest(path)
+        with ExitStack() as stack:
+            for obj,attr,kwargs in [
+                (cloud,"refresh_token",dict(return_value="fake")),
+                (cloud,"verify_folder",{}),
+                (cloud.storage,"inventory",dict(return_value={})),
+                (cloud.storage,"copy_storage",dict(side_effect=populate)),
+                (cloud,"snapshot",dict(return_value={"counts":self.expected,"storage_policies":[]})),
+                (cloud.subprocess,"check_output",dict(return_value="--db-url")),
+                (cloud,"run",dict(side_effect=run))]:
+                stack.enter_context(patch.object(obj,attr,**kwargs))
+            with patch.object(cloud,"upload",side_effect=upload) as sent:
+                previous=cloud.os.umask(0o077)
+                try:
+                    cloud.backup(env)
+                    sent.assert_called_once()
+                    sent.reset_mock()
+                    cloud.snapshot.side_effect=[{"counts":self.expected},{"counts":{}}]
+                    with self.assertRaises(RuntimeError):
+                        cloud.backup(env)
+                    sent.assert_not_called()
+                finally:
+                    cloud.os.umask(previous)
+
 if __name__=="__main__":
     unittest.main()

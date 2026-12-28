@@ -94,14 +94,60 @@ def refresh_token(env):
         "client_secret":env["PESSE_DRIVE_CLIENT_SECRET"],
         "refresh_token":env["PESSE_DRIVE_REFRESH_TOKEN"],
         "grant_type":"refresh_token"}).encode()
-    token=decode(request("https://oauth2.googleapis.com/token","POST",body,
-                         {"Content-Type":"application/x-www-form-urlencoded"}))["access_token"]
+    grant=decode(request("https://oauth2.googleapis.com/token","POST",body,
+                         {"Content-Type":"application/x-www-form-urlencoded"}))
+    if grant.get("token_type","").lower() != "bearer" or (
+            "scope" in grant and set(grant["scope"].split()) != {"https://www.googleapis.com/auth/drive.file"}):
+        raise ValueError("Unexpected Drive token or scope")
+    token=grant["access_token"]
     if not token or "\n" in token: raise ValueError("Invalid token")
     return token
 
 def run(args, env=None):
     # Never print child commands, arguments, output or exception payloads.
     subprocess.run(args,cwd=ROOT,env=storage.child_env() if env is None else env,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=900)
+
+def snapshot(uri):
+    # Read only aggregate counts and policy definitions, kept inside the encrypted file.
+    sql = """
+        SELECT json_build_object(
+          'counts', json_build_object(
+            'public.articles', (SELECT count(*) FROM public.articles),
+            'public.editor_roles', (SELECT count(*) FROM public.editor_roles),
+            'public.categories', (SELECT count(*) FROM public.categories),
+            'auth.users', (SELECT count(*) FROM auth.users)),
+          'storage_policies', (SELECT json_agg(p ORDER BY tablename,policyname)
+                               FROM pg_policies p WHERE schemaname='storage'));
+    """
+    return json.loads(subprocess.check_output(
+        ["psql","-X","-w","-A","-t","-v","ON_ERROR_STOP=1","-c",sql],
+        env=storage.connection(uri), stderr=subprocess.DEVNULL, timeout=60))
+
+def verify_rows(path, expected):
+    # pg_dump --use-copy escapes newlines in field data. Count only COPY records.
+    found = {}
+    current = None
+    with path.open("rb") as stream:
+        for line in stream:
+            if current is not None:
+                if line.rstrip(b"\r\n") == b"\\.":
+                    current = None
+                elif current in expected:
+                    found[current] += 1
+                continue
+            match = re.match(rb'^COPY (\S+) .* FROM stdin;\s*$', line)
+            if match:
+                current = match[1].replace(b'"', b'').decode("utf-8")
+                if current in expected:
+                    if current in found:
+                        raise RuntimeError("Duplicate COPY section")
+                    found[current] = 0
+    if not expected or current is not None or found != expected:
+        raise RuntimeError("Incomplete SQL export")
+
+def stage(name):
+    # Only fixed stages go to the public Actions log, never arguments or exception text.
+    print("Backup stage: " + name, flush=True)
 
 def backup(env):
     required=("PESSE_SUPABASE_URL","PESSE_SUPABASE_SECRET_KEY","PESSE_AGE_RECIPIENT",
@@ -117,6 +163,7 @@ def backup(env):
         raise ValueError("Expected public age recipient")
     # Fail before accessing Supabase if the configured Drive destination is invalid.
     folder=validate_folder_id(env["PESSE_DRIVE_FOLDER_ID"])
+    stage("Drive access")
     token=refresh_token(env)
     verify_folder(token,folder)
     # Require the installed CLI to support the pinned dump interface.
@@ -129,24 +176,38 @@ def backup(env):
         base=Path(tmp); work=base/"data"; work.mkdir()
         # Test the public recipient before reading from the database.
         run(["age","-r",env["PESSE_AGE_RECIPIENT"],"-o",str(base/"probe.age"),os.devnull])
+        stage("inventory")
         plan = storage.inventory(db_url)
+        baseline = snapshot(db_url)
         dbargs=["supabase","db","dump",flag,db_url]
         for name,opts in [("roles.sql",["--role-only"]),("schema.sql",[]),
                           ("data.sql",["--use-copy","--data-only","-x","storage.buckets_vectors","-x","storage.vector_indexes"])]:
+            stage(name)
             run(dbargs+["-f",str(work/name)]+opts)
+        stage("SQL completeness")
+        verify_rows(work/"data.sql", baseline["counts"])
+        stage("Storage download")
         storage.copy_storage(work, plan, env["PESSE_SUPABASE_SECRET_KEY"])
+        stage("consistency")
         storage.check_snapshot(plan, storage.inventory(db_url))
+        if baseline != snapshot(db_url):
+            raise RuntimeError("Database counts or policies changed during export")
+        (work/"recovery.json").write_text(json.dumps(baseline), encoding="utf-8")
+        checksums = {n:digest(work/n) for n in ("roles.sql","schema.sql","data.sql","storage-manifest.json","recovery.json")}
+        (work/"backup-info.json").write_text(json.dumps({"created_utc":stamp,
+            "scope":"logical dump and storage; not atomic", "sha256":checksums}))
         run(["node","scripts/verify-backup.mjs",str(work)])
-        (work/"backup-info.json").write_text(json.dumps({"created_utc":stamp,"scope":"logical dump and storage; not atomic"}))
+        stage("encryption")
         archive=base/"plain.tar.gz"; encrypted=base/("pesse-"+stamp+".tar.gz.age")
         run(["tar","-czf",str(archive),"-C",str(work),"."])
         run(["age","-r",env["PESSE_AGE_RECIPIENT"],"-o",str(encrypted),str(archive)])
+        stage("encrypted upload and verification")
         file_id, sha = upload(encrypted,token,folder)
         record = {"status":"verified-upload","created_utc":stamp,"bytes":encrypted.stat().st_size,"sha256":sha}
         # Runner summary contains no account identifiers, paths or credentials.
         if env.get("GITHUB_STEP_SUMMARY"):
             with open(env["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
-                f.write("### Backup verified\n\\n"+json.dumps(record)+"\\n")
+                f.write("### Backup verified\n\n"+json.dumps(record)+"\n")
         print(json.dumps(record))
     print("Encrypted backup uploaded and verified.")
 

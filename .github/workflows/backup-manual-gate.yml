@@ -3,9 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type CHECK for synthetic connectivity only (BACKUP remains disabled)"
+        description: "CHECK prueba la conexión. BACKUP crea una copia real cifrada en Drive."
         required: true
-        type: string
+        type: choice
+        default: CHECK
+        options:
+          - CHECK
+          - BACKUP
 permissions:
   contents: read
 concurrency:
@@ -36,9 +40,7 @@ jobs:
           PESSE_DRIVE_FOLDER_ID: ${{ vars.PESSE_DRIVE_FOLDER_ID }}
         run: python3 scripts/preflight-cloud.py
   backup:
-    # Deliberate hard stop; remove false only after review of credentials,
-    # pinned dependencies, export budget and recovery prerequisites.
-    if: ${{ false && github.ref == 'refs/heads/main' && inputs.confirm == 'BACKUP' && vars.PESSE_BACKUP_ENABLE == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm == 'BACKUP' }}
     environment: pesse-backup
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -46,6 +48,15 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      # Environment variables are only available once the job has started.
+      - name: Require explicit backup opt-in before installing tools
+        env:
+          ENABLE: ${{ vars.PESSE_BACKUP_ENABLE }}
+        run: |
+          if [[ "$ENABLE" != "true" ]]; then
+            echo "::error::BACKUP requiere PESSE_BACKUP_ENABLE=true en pesse-backup. No se generó una copia."
+            exit 1
+          fi
       - name: Install runner tools without production credentials
         run: bash scripts/install-backup-tools.sh
       - name: Prerequisite check

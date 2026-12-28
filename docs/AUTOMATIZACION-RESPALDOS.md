@@ -1,4 +1,4 @@
-# Automatización de respaldos — propuesta desactivada
+# Respaldos de Pesse con ejecución manual
 
 ## Operación prevista
 - 03:00 Argentina (06:00 UTC), una ejecución diaria, sin solapamientos.
@@ -25,7 +25,14 @@ Planificador de solo lectura (scripts/backup-retention.py). Conserva siete días
 
 ## Controles del primer ensayo real
 
-El flujo manual sigue deshabilitado y no tiene horario. Requiere la rama principal, el entorno protegido pesse-backup, la confirmación BACKUP y PESSE_BACKUP_ENABLE. No habilitarlo hasta verificar el acceso, la clave pública y las cuotas. No se eliminan copias.
+El flujo solo admite ejecución manual en main. No tiene horario y conserva las copias anteriores.
+
+1. Tras comprobar la sonda CHECK y las cuotas, abrir Settings → Environments → pesse-backup. Cambiar únicamente la variable PESSE_BACKUP_ENABLE a true. La validación ocurre dentro del trabajo para poder leer el valor del entorno.
+2. En Actions → Pesse backup manual gate → Run workflow, elegir main y BACKUP. Aprobar el entorno si GitHub lo solicita. CHECK es la opción predeterminada y requiere que la variable esté en false.
+3. Verificar que el trabajo backup finalice con verified-upload. Comparar el tamaño y la huella SHA-256 del archivo descargado de Drive con el resumen de Actions. Una sonda, un trabajo omitido o una ejecución sin ese comprobante no acreditan la copia.
+4. Volver a dejar la variable en false tras el ensayo. Seguir la recuperación aislada antes de activar cualquier horario.
+
+La copia incluye recovery.json con recuentos y definiciones de las políticas de Storage para cotejarlas al restaurar. Estas definiciones son referencias y no se aplican solas. La exportación exige que los bloques COPY de artículos, categorías, roles editoriales y usuarios coincidan con los recuentos. Se vuelven a consultar recuentos, políticas e inventario al final. Los cambios que conserven el número de filas pueden pasar inadvertidos. El verificador local comprueba también las huellas de los SQL y metadatos de las nuevas copias.
 
 - Configurar las variables PESSE_SUPABASE_URL, PESSE_AGE_RECIPIENT y PESSE_DRIVE_FOLDER_ID (ID de la carpeta privada creada por la propia aplicación OAuth). No se usa un destino predeterminado; antes de leer Supabase se valida el ID, se renueva el token y se comprueba que Drive permita crear archivos en esa carpeta, que no esté compartida ni en la papelera. La clave privada de age permanece fuera de GitHub y de Drive. Guardarla en dos ubicaciones seguras y comprobar que se puede recuperar.
 - Cargar exclusivamente como secretos del entorno PESSE_DB_PASSWORD (solo la contraseña actual de PostgreSQL, sin URL ni comillas; el runner construye en memoria la URI del Session pooler fijo del proyecto, puerto 5432, y codifica los caracteres especiales; el antiguo secreto PESSE_DB_URL ya no es usado por el workflow), PESSE_SUPABASE_SECRET_KEY (clave dedicada sb_secret_..., revocable de forma independiente; nunca la clave pública), PESSE_DRIVE_CLIENT_ID, PESSE_DRIVE_CLIENT_SECRET y PESSE_DRIVE_REFRESH_TOKEN. No pegarlos en el chat, en una incidencia ni en el código. Comprobar que OAuth puede escribir en la carpeta privada elegida. No solicitar el alcance global de Drive. La autorización definitiva usa modo Personal de Google, cuenta propietaria y alcance drive.file; no se debe usar el cliente externo de prueba de siete días. Verificar la renovación y el acceso a la carpeta después de cualquier cambio.
